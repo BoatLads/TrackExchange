@@ -10,9 +10,11 @@ pipeline {
             steps {
                 script {
                     if (env.TAG_NAME) {
-                        VERSION = "${TAG_NAME}"
+                        VERSION = "${TAG_NAME.replaceAll('/', '-')}"
                     } else {
-                        VERSION = "${BRANCH_NAME}-${BUILD_NUMBER}+${GIT_HASH}"
+                        // Match the BoatLabs plugin fleet: <branch>-<build#> (no git hash),
+                        // so bin/ci.sh + bin/deploy.sh can resolve/delete the jar by exact name.
+                        VERSION = "${BRANCH_NAME.replaceAll('/', '-')}-${BUILD_NUMBER}"
                     }
                 }
             }
