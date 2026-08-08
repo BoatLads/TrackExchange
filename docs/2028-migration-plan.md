@@ -58,12 +58,20 @@ Problem: a track created by a *separate* plugin via the backend won't be residen
 `/ts reload` — `BackendTrackSync` ignores `track.updated` for non-resident ids. Fix = a dedicated event,
 mirroring the existing `track.released` precedent.
 
+The event is emitted from the **`track.create` RPC handler**, so it is **universal** — it fires for
+`/te create`, TrackExchange imports, and debug-cli alike (not a TrackExchange-specific mechanism).
+
 - **ServerBackend**: add `Protocol.EVENT_TRACK_CREATED` + `TrackCreated` model (mirror `TrackUpdated`);
   publish it from the `track.create` handler after insert (mirror `EventPublisher.java:166`).
 - **BoatLabsCore**: add `CoreTrackCreated` DTO + `onTrackCreated(Consumer<CoreTrackCreated>)` on the
   `BoatLabsCore` facade (mirror `onTrackReleased`, line 884); wire in `CoreApiImpl`.
-- **TimingSystem**: in `BackendTrackSync`, register `api.onTrackCreated(...)` → build a `Track` from the
-  payload and add to `TrackDatabase.tracks` **only if `appliesToThisServer()`** (respect #92 scope).
+- **TimingSystem**: in `BackendTrackSync`, register `api.onTrackCreated(...)` → hydrate a `Track` and add
+  to `TrackDatabase.tracks`, with two guards:
+  1. **idempotent** — no-op if the id is already resident. Manual `/te create` (`TrackDatabase.trackNew`)
+     already does an optimistic local `tracks.add`, so the origin server must not double-add.
+  2. **scope-gated** — only add if `appliesToThisServer()` (respect #92). A fresh `/te` track is briefly
+     global (server set via a follow-up `setCore`); to avoid a remote server transiently holding it, also
+     evict in `onTrackUpdated` when a resident track's update makes it no longer apply here.
   Follow-up `track.updated` events (server/difficulty/contributors/tags/options/boatutils) then apply
   normally since the track is now resident; geometry lazy-loads on first play.
 - **TrackExchange**: nothing extra — the broadcast fires from `createTrack`.

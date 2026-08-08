@@ -5,9 +5,8 @@ import com.sk89q.worldedit.EditSession;
 import com.sk89q.worldedit.WorldEdit;
 import com.sk89q.worldedit.WorldEditException;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
-import me.makkuusen.timing.system.database.TrackDatabase;
-import me.makkuusen.timing.system.track.Track;
 import me.pigalala.trackexchange.TrackExchange;
+import net.boatlabs.core.api.BoatLabsCore;
 import me.pigalala.trackexchange.file.load.ButlerFileReader;
 import me.pigalala.trackexchange.file.load.LocalFileLoader;
 import me.pigalala.trackexchange.file.load.TrackExchangeFileReader;
@@ -18,7 +17,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 
-import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
 import java.util.Stack;
@@ -76,8 +74,11 @@ public class ProcessLoad extends Process {
             }
 
             if (createdTrack) {
-                Track track = chain.getTaskData("track");
-                TrackDatabase.removeTrack(track);
+                int trackId = chain.getTaskData("trackId");
+                BoatLabsCore api = BoatLabsCore.getApi();
+                if (api != null) {
+                    api.deleteTrack(trackId);
+                }
             }
         });
     }
@@ -118,15 +119,15 @@ public class ProcessLoad extends Process {
         notifyStageBeginText(stage);
         TrackExchangeFile trackExchangeFile = chain.getTaskData("trackExchangeFile");
         try {
-            Track track = trackExchangeFile.getTrack().createTrack(player);
-            chain.setTaskData("track", track);
+            int trackId = trackExchangeFile.getTrack().createTrack(player);
+            chain.setTaskData("trackId", trackId);
+            createdTrack = true; // only mark for undo once the create actually succeeded
             notifyStageFinishText(stage, System.currentTimeMillis() - startTime);
-        } catch (SQLException e) {
+        } catch (Exception e) {
             notifyStageFinishExceptionallyText(stage, e);
             chain.abortChain();
         }
 
-        createdTrack = true;
         return null;
     }
 

@@ -2,6 +2,7 @@ package me.pigalala.trackexchange.trackcomponents;
 
 import com.google.gson.JsonObject;
 import me.makkuusen.timing.system.track.options.TrackOption;
+import net.boatlabs.core.api.BoatLabsCore;
 
 import java.util.Optional;
 
@@ -22,6 +23,13 @@ public class TrackExchangeOption implements TrackComponent {
             return Optional.of(TrackOption.fromID(id));
         } catch (Exception e) {
             return Optional.empty();
+        }
+    }
+
+    /** #88: attach this option to the track backend-side ({@code editTrackOption}), skipping unknown ids. */
+    public void createOn(BoatLabsCore api, int trackId) {
+        if (toTrackOption().isPresent()) {
+            api.editTrackOption(trackId, id, true);
         }
     }
 

@@ -4,7 +4,7 @@ import co.aikar.commands.BaseCommand;
 import co.aikar.commands.ConditionFailedException;
 import co.aikar.commands.annotation.*;
 import me.makkuusen.timing.system.ApiUtilities;
-import me.makkuusen.timing.system.database.TrackDatabase;
+import me.makkuusen.timing.system.api.TimingSystemAPI;
 import me.makkuusen.timing.system.track.Track;
 import me.pigalala.trackexchange.processes.ProcessLoad;
 import me.pigalala.trackexchange.processes.ProcessSave;
@@ -50,7 +50,7 @@ public class CommandTrackExchange extends BaseCommand {
         if (!TrackExchange.isButlerEnabled() && !TrackExchangeFile.trackExchangeFileExists(fileName))
             throw new ConditionFailedException("This trackexchange file does not exist");
 
-        if (TrackDatabase.trackNameNotAvailable(loadAs)) {
+        if (TimingSystemAPI.getTrack(loadAs).isPresent()) {
             throw new ConditionFailedException("A track with this name already exists");
         }
 

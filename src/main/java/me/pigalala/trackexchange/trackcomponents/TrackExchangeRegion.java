@@ -3,19 +3,11 @@ package me.pigalala.trackexchange.trackcomponents;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.math.BlockVector2;
-import com.sk89q.worldedit.math.BlockVector3;
-import com.sk89q.worldedit.regions.CuboidRegion;
-import com.sk89q.worldedit.regions.Polygonal2DRegion;
-import me.makkuusen.timing.system.blutils.helper.result.Err;
-import me.makkuusen.timing.system.blutils.helper.result.Ok;
-import me.makkuusen.timing.system.blutils.helper.result.Result;
-import me.makkuusen.timing.system.database.TrackDatabase;
-import me.makkuusen.timing.system.track.Track;
+import me.makkuusen.timing.system.ApiUtilities;
 import me.makkuusen.timing.system.track.regions.TrackPolyRegion;
 import me.makkuusen.timing.system.track.regions.TrackRegion;
-import me.pigalala.trackexchange.TrackExchange;
+import net.boatlabs.core.api.BoatLabsCore;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.util.Vector;
@@ -93,31 +85,27 @@ public class TrackExchangeRegion implements TrackComponent {
         }).toList();
     }
 
-    public TrackRegion toTrackRegion(Track track, World world, Vector offset) {
-        Location origin = getSpawnLocation(world).subtract(offset);
-        Location minP = getMinP(world).subtract(offset);
-        Location maxP = getMaxP(world).subtract(offset);
+    /**
+     * #88: create this region on the backend via the client-lib facade (the same {@code createTrackRegion}
+     * RPC TimingSystem uses), instead of the retired {@code TrackDatabase} SQL path. min/max/spawn are
+     * serialized with TimingSystem's {@code ApiUtilities} so the wire format matches; poly points carry the
+     * paste offset. Off-main (the RPC blocks for the new id).
+     */
+    public void createOn(BoatLabsCore api, int trackId, World world, Vector offset) {
+        Location spawn = getSpawnLocation(world).subtract(offset);
+        Location minPLoc = getMinP(world).subtract(offset);
+        Location maxPLoc = getMaxP(world).subtract(offset);
 
-        Result<TrackRegion, Throwable> regionResult;
+        List<int[]> pointList = new ArrayList<>();
         if (getRegionShape() == TrackRegion.RegionShape.POLY) {
-            List<BlockVector2> points = new ArrayList<>();
-            getPoints().forEach(point -> {
-                points.add(point.subtract(offset.getBlockX(), offset.getBlockZ()));
-            });
-            regionResult = TrackDatabase.trackRegionNew(new Polygonal2DRegion(BukkitAdapter.adapt(world), points, minP.getBlockY(), maxP.getBlockY()), track.getId(), regionIndex, getRegionType(), origin);
-        } else {
-            regionResult = TrackDatabase.trackRegionNew(new CuboidRegion(BukkitAdapter.adapt(world), BlockVector3.at(minP.getBlockX(), minP.getBlockY(), minP.getBlockZ()), BlockVector3.at(maxP.getBlockX(), maxP.getBlockY(), maxP.getBlockZ())), track.getId(), regionIndex, getRegionType(), origin);
+            for (BlockVector2 point : getPoints()) {
+                pointList.add(new int[]{point.getBlockX() - offset.getBlockX(), point.getBlockZ() - offset.getBlockZ()});
+            }
         }
 
-        switch (regionResult) {
-            case Ok(TrackRegion region) -> {
-                return region;
-            }
-            case Err(Throwable err) -> {
-                TrackExchange.instance.getSLF4JLogger().error("Could not create track region", err);
-                throw new RuntimeException(err);
-            }
-        }
+        api.createTrackRegion(trackId, regionIndex, regionType, regionShape,
+                ApiUtilities.locationToString(minPLoc), ApiUtilities.locationToString(maxPLoc),
+                ApiUtilities.locationToString(spawn), pointList);
     }
 
     @Override

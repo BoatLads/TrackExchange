@@ -8,7 +8,6 @@ import co.aikar.taskchain.BukkitTaskChainFactory;
 import co.aikar.taskchain.TaskChain;
 import co.aikar.taskchain.TaskChainFactory;
 import me.makkuusen.timing.system.api.TimingSystemAPI;
-import me.makkuusen.timing.system.database.TrackDatabase;
 import me.makkuusen.timing.system.track.Track;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -45,7 +44,8 @@ public final class TrackExchange extends JavaPlugin {
         }
 
         PaperCommandManager paperCommandManager = new PaperCommandManager(this);
-        paperCommandManager.getCommandCompletions().registerAsyncCompletion("track", context -> TrackDatabase.getTracksAsStrings(context.getPlayer()));
+        paperCommandManager.getCommandCompletions().registerAsyncCompletion("track",
+                context -> TimingSystemAPI.getAvailableTracks(context.getPlayer()).stream().map(Track::getCommandName).toList());
         paperCommandManager.getCommandContexts().registerContext(Track.class, getTrackContextResolver());
         paperCommandManager.registerCommand(new CommandTrackExchange());
 

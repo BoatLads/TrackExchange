@@ -5,30 +5,19 @@ import com.google.gson.JsonObject;
 import lombok.Getter;
 import lombok.Setter;
 import me.makkuusen.timing.system.ApiUtilities;
-import me.makkuusen.timing.system.TimingSystem;
 import me.makkuusen.timing.system.api.TimingSystemAPI;
-import me.makkuusen.timing.system.blutils.db.Db;
-import me.makkuusen.timing.system.blutils.db.row.DbRow;
-import me.makkuusen.timing.system.blutils.helper.result.Result;
-import me.makkuusen.timing.system.boatutils.BoatUtilsMode;
-import me.makkuusen.timing.system.boatutils.TrackBoatUtilsSettings;
-import me.makkuusen.timing.system.database.TSDatabase;
-import me.makkuusen.timing.system.database.TrackDatabase;
 import me.makkuusen.timing.system.tplayer.TPlayer;
 import me.makkuusen.timing.system.track.Track;
 import me.makkuusen.timing.system.track.TrackDifficulty;
-import me.makkuusen.timing.system.track.locations.TrackLeaderboard;
-import me.makkuusen.timing.system.track.regions.TrackRegion;
-import me.pigalala.trackexchange.TrackExchange;
+import net.boatlabs.core.api.BoatLabsCore;
+import net.boatlabs.core.api.timetrial.CoreTrack;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.util.Vector;
 
 import javax.annotation.Nullable;
-import java.sql.SQLException;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 @Getter
@@ -55,13 +44,13 @@ public class TrackExchangeTrack implements TrackComponent {
 
     public TrackExchangeTrack(Track track, SimpleLocation origin) {
         displayName = track.getDisplayName();
-        owner = track.getOwner().getUniqueId();
+        owner = track.getOwnerUuid();
         guiItem = ApiUtilities.itemToString(track.getItem());
         weight = track.getWeight();
         boatUtilsMode = track.getBoatUtilsMode().getId();
         difficulty = track.getDifficulty().map(TrackDifficulty::ordinal).orElse(-1);
 
-        contributors = track.getContributors().stream().map(TPlayer::getUniqueId).toList();
+        contributors = List.copyOf(track.getContributorUuids());
         regions = track.getTrackRegions().getAllRegions().stream().map(TrackExchangeRegion::new).toList();
         locations = track.getTrackLocations().getLocations().stream().map(TrackExchangeLocation::new).toList();
         tags = track.getTrackTags().get().stream().map(TrackExchangeTag::new).toList();
@@ -109,75 +98,54 @@ public class TrackExchangeTrack implements TrackComponent {
         origin = new SimpleLocation(trackBody.get("origin").getAsJsonObject());
     }
 
-    public Track createTrack(Player playerPasting) throws SQLException {
-        TPlayer owner = TimingSystemAPI.getTPlayer(this.owner);
-        if (owner == null)
-            owner = TimingSystemAPI.getTPlayer(playerPasting.getUniqueId());
-        World world = playerPasting.getWorld();
+    /**
+     * #88: import the track through the backend client-lib facade — the same {@code createTrack} + follow-up
+     * RPCs TimingSystem uses — instead of the retired direct-SQL path (no {@code TrackDatabase}/{@code Db}).
+     * {@code createTrack} blocks and returns the new id; the rest is assembled with fire-and-forget writes.
+     * Runs off the main thread (the process chain is async). Returns the new track id (for undo/delete).
+     */
+    public int createTrack(Player playerPasting) {
+        BoatLabsCore api = BoatLabsCore.getApi();
+        if (api == null) {
+            throw new IllegalStateException("BoatLabsCore api unavailable — cannot create track");
+        }
 
+        // Keep the stored owner if it resolves on this network; otherwise fall back to the pasting player.
+        TPlayer ownerPlayer = TimingSystemAPI.getTPlayer(this.owner);
+        UUID ownerUuid = ownerPlayer != null ? ownerPlayer.getUniqueId() : playerPasting.getUniqueId();
+
+        World world = playerPasting.getWorld();
         Vector offset = SimpleLocation.getOffset(origin.toLocation(world).toBlockLocation(), playerPasting.getLocation().toBlockLocation());
         Location newSpawnLocation = spawnLocation.toLocation(world).subtract(offset);
 
-        Result<Long, Throwable> trackCreateResult = TimingSystem.getDatabase().createTrack(owner.getUniqueId().toString(), displayName, ApiUtilities.getTimestamp(), weight, ApiUtilities.stringToItem(guiItem), newSpawnLocation, BoatUtilsMode.getMode(boatUtilsMode));
-        if (trackCreateResult.isErr()) {
-            TrackExchange.instance.getSLF4JLogger().error("Could not create track in database", trackCreateResult.unwrapErr());
-            throw new RuntimeException(trackCreateResult.unwrapErr());
+        CoreTrack coreTrack = api.createTrack(ownerUuid.toString(), displayName, ApiUtilities.getTimestamp(), weight,
+                guiItem, ApiUtilities.locationToString(newSpawnLocation), boatUtilsMode);
+        if (coreTrack == null) {
+            throw new RuntimeException("Backend could not create track " + displayName);
         }
+        int trackId = coreTrack.id();
 
-        Result<DbRow<String>, Throwable> fetchTrackResult = Db.fetchFirst("SELECT * FROM `ts_tracks` WHERE `id` = ?;", trackCreateResult.unwrap());
-        if (fetchTrackResult.isErr()) {
-            TrackExchange.instance.getSLF4JLogger().error("Could not fetch track from database", fetchTrackResult.unwrapErr());
-            throw new RuntimeException(fetchTrackResult.unwrapErr());
+        // #88: scope the imported track to THIS server (like `/te server here`); an admin can globalize later.
+        String serverName = BoatLabsCore.serverName();
+        if (serverName != null && !serverName.isBlank()) {
+            api.setTrackField(trackId, "server", serverName);
         }
-        if (fetchTrackResult.unwrap() == null) {
-            TrackExchange.instance.getSLF4JLogger().error("No track was found in database with id {}", trackCreateResult.unwrap());
-            throw new RuntimeException("No track was found.");
-        }
-
-        Track track = new Track(fetchTrackResult.unwrap());
-        TrackDatabase.tracks.add(track);
 
         if (difficulty > -1) {
-            track.setDifficulty(TrackDifficulty.values()[difficulty]);
+            api.setTrackField(trackId, "difficulty", difficulty);
         }
 
-        regions.stream().map(region -> region.toTrackRegion(track, world, offset)).forEach(trackRegion -> {
-            track.getTrackRegions().add(trackRegion);
-            if (trackRegion.getRegionType() == TrackRegion.RegionType.START)
-                TrackDatabase.addTrackRegion(trackRegion);
-        });
-
-        locations.stream().map(loc -> loc.toTrackLocation(track, world, offset)).forEach(location -> {
-            track.getTrackLocations().add(location);
-            if (location instanceof TrackLeaderboard leaderboard)
-                leaderboard.createOrUpdateHologram();
-        });
-
-        tags.stream().map(TrackExchangeTag::toTrackTag).forEach(_trackTag -> {
-            if (_trackTag.isEmpty())
-                return;
-            track.getTrackTags().create(_trackTag.get());
-        });
-
-        contributors.forEach(uuid -> {
-            TPlayer contributor = TSDatabase.getPlayer(uuid);
-            if (contributor == null)
-                return;
-            track.addContributor(contributor);
-        });
-
-        options.stream()
-                .map(TrackExchangeOption::toTrackOption)
-                .filter(Optional::isPresent)
-                .map(Optional::get)
-                .forEach(option -> track.getTrackOptions().create(option));
+        contributors.forEach(uuid -> api.editTrackContributor(trackId, uuid.toString(), true));
+        regions.forEach(region -> region.createOn(api, trackId, world, offset));
+        locations.forEach(location -> location.createOn(api, trackId, world, offset));
+        tags.forEach(tag -> tag.createOn(api, trackId));
+        options.forEach(option -> option.createOn(api, trackId));
 
         if (boatUtilsSetting != null) {
-            TrackBoatUtilsSettings buSetting = boatUtilsSetting.asBoatUtilsSetting(trackCreateResult.unwrap().intValue());
-            buSetting.getSettingsList().forEach(mod -> track.getBoatUtilsSetting().add(mod));
+            api.setTrackField(trackId, "openBoatUtils", boatUtilsSetting.asJson().toString());
         }
 
-        return track;
+        return trackId;
     }
 
     @Override
