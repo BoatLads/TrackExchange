@@ -5,8 +5,6 @@ import com.google.gson.JsonObject;
 import lombok.Getter;
 import lombok.Setter;
 import me.makkuusen.timing.system.ApiUtilities;
-import me.makkuusen.timing.system.api.TimingSystemAPI;
-import me.makkuusen.timing.system.tplayer.TPlayer;
 import me.makkuusen.timing.system.track.Track;
 import me.makkuusen.timing.system.track.TrackDifficulty;
 import net.boatlabs.core.api.BoatLabsCore;
@@ -26,6 +24,7 @@ public class TrackExchangeTrack implements TrackComponent {
     @Setter
     private String displayName;
     private final UUID owner;
+    private final long dateCreated;
     private final String guiItem;
     private final int weight;
     private final short boatUtilsMode;
@@ -45,6 +44,7 @@ public class TrackExchangeTrack implements TrackComponent {
     public TrackExchangeTrack(Track track, SimpleLocation origin) {
         displayName = track.getDisplayName();
         owner = track.getOwnerUuid();
+        dateCreated = track.getDateCreated();
         guiItem = ApiUtilities.itemToString(track.getItem());
         weight = track.getWeight();
         boatUtilsMode = track.getBoatUtilsMode().getId();
@@ -62,7 +62,10 @@ public class TrackExchangeTrack implements TrackComponent {
     }
 
     public TrackExchangeTrack(JsonObject trackBody) {
-        owner = UUID.fromString(trackBody.get("owner").getAsString());
+        owner = has(trackBody, "owner") ? UUID.fromString(trackBody.get("owner").getAsString()) : null;
+        // Older TrackExchange files (and other TimingSystems) wrote the EXPORT time here, and some may
+        // omit it; fall back to now so an import never lands a zero/absent date.
+        dateCreated = has(trackBody, "dateCreated") ? trackBody.get("dateCreated").getAsLong() : ApiUtilities.getTimestamp();
         guiItem = trackBody.get("guiItem").getAsString();
         weight = trackBody.get("weight").getAsInt();
         boatUtilsMode = trackBody.get("boatUtilsMode").getAsShort();
@@ -110,15 +113,20 @@ public class TrackExchangeTrack implements TrackComponent {
             throw new IllegalStateException("BoatLabsCore api unavailable — cannot create track");
         }
 
-        // Keep the stored owner if it resolves on this network; otherwise fall back to the pasting player.
-        TPlayer ownerPlayer = TimingSystemAPI.getTPlayer(this.owner);
-        UUID ownerUuid = ownerPlayer != null ? ownerPlayer.getUniqueId() : playerPasting.getUniqueId();
+        // Use the builder's uuid straight from the file. This used to go through
+        // TimingSystemAPI.getTPlayer, which is ONLINE-HERE-only (#89) — and a track's builder is almost
+        // never online on the importing server, so every import silently reassigned the track to whoever
+        // pasted it. No resolution is needed: the backend stores owner as a plain uuid string
+        // (ts_tracks.uuid, nullable) and Track.getOwnerName() renders it offline via player.displays,
+        // which is exactly what the contributor writes below already rely on.
+        // Fall back to the pasting player only for a file that genuinely carries no owner.
+        UUID ownerUuid = this.owner != null ? this.owner : playerPasting.getUniqueId();
 
         World world = playerPasting.getWorld();
         Vector offset = SimpleLocation.getOffset(origin.toLocation(world).toBlockLocation(), playerPasting.getLocation().toBlockLocation());
         Location newSpawnLocation = spawnLocation.toLocation(world).subtract(offset);
 
-        CoreTrack coreTrack = api.createTrack(ownerUuid.toString(), displayName, ApiUtilities.getTimestamp(), weight,
+        CoreTrack coreTrack = api.createTrack(ownerUuid.toString(), displayName, dateCreated, weight,
                 guiItem, ApiUtilities.locationToString(newSpawnLocation), boatUtilsMode);
         if (coreTrack == null) {
             throw new RuntimeException("Backend could not create track " + displayName);
@@ -148,11 +156,18 @@ public class TrackExchangeTrack implements TrackComponent {
         return trackId;
     }
 
+    /** Present AND non-null — Gson hands back a JsonNull for an explicit {@code null} in the file. */
+    private static boolean has(JsonObject o, String key) {
+        return o.has(key) && !o.get(key).isJsonNull();
+    }
+
     @Override
     public JsonObject asJson() {
         var trackBody = new JsonObject();
-        trackBody.addProperty("owner", owner.toString());
-        trackBody.addProperty("dateCreated", ApiUtilities.getTimestamp()); // Send date created for backwards compatibility
+        if (owner != null) {
+            trackBody.addProperty("owner", owner.toString());
+        }
+        trackBody.addProperty("dateCreated", dateCreated);
         trackBody.addProperty("guiItem", guiItem);
         trackBody.addProperty("weight", weight);
         trackBody.addProperty("trackType", "BOAT"); // For compatibility for other TimingSystems.
