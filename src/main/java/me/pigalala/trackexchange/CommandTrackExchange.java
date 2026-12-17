@@ -50,7 +50,14 @@ public class CommandTrackExchange extends BaseCommand {
         if (!TrackExchange.isButlerEnabled() && !TrackExchangeFile.trackExchangeFileExists(fileName))
             throw new ConditionFailedException("This trackexchange file does not exist");
 
-        if (TimingSystemAPI.getTrack(loadAs).isPresent()) {
+        // Same rule as /te create: a track's command name is its name with the spaces removed, and names are
+        // compared case-insensitively. getTrack(loadAs) alone compared the raw name, so "Ikea Store" never matched
+        // an existing "IKEAStore" and a second copy was created.
+        final String wanted = loadAs.replace(" ", "");
+        if (TimingSystemAPI.getTrack(wanted).isPresent()
+                || TimingSystemAPI.getTracks().stream().anyMatch(t ->
+                        t.getCommandName().equalsIgnoreCase(wanted)
+                                || t.getDisplayName().replace(" ", "").equalsIgnoreCase(wanted))) {
             throw new ConditionFailedException("A track with this name already exists");
         }
 
