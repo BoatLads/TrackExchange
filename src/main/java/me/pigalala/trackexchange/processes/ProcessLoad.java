@@ -139,6 +139,7 @@ public class ProcessLoad extends Process {
         trackExchangeFile.getSchematic().ifPresentOrElse(schematic -> {
             notifyStageBeginText(stage);
             try {
+                EntityPrompt.filter(player, schematic.getClipboard());
                 EditSession session = schematic.pasteAt(origin);
                 chain.setTaskData("editSession", session);
                 notifyStageFinishText(stage, System.currentTimeMillis() - startTime);
