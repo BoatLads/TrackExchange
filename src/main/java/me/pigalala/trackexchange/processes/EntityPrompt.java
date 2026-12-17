@@ -32,6 +32,7 @@ import java.util.concurrent.TimeoutException;
 public final class EntityPrompt {
 
     private static final long TIMEOUT_SECONDS = 60;
+    private static final Map<UUID, String> PENDING_WHAT = new ConcurrentHashMap<>();
     private static final Map<UUID, CompletableFuture<Boolean>> PENDING = new ConcurrentHashMap<>();
 
     private enum Kind {
@@ -51,7 +52,14 @@ public final class EntityPrompt {
     /** Called by {@code /tex answer}. Returns false if there was nothing to answer. */
     public static boolean answer(Player player, boolean include) {
         CompletableFuture<Boolean> future = PENDING.get(player.getUniqueId());
-        return future != null && future.complete(include);
+        if (future == null || !future.complete(include)) {
+            return false;
+        }
+        String what = PENDING_WHAT.getOrDefault(player.getUniqueId(), "them");
+        player.sendMessage(include
+                ? Component.text("Including " + what + ".", NamedTextColor.GREEN)
+                : Component.text("Leaving out " + what + ".", NamedTextColor.RED));
+        return true;
     }
 
     public static void filter(Player player, Clipboard clipboard) {
@@ -75,9 +83,10 @@ public final class EntityPrompt {
 
     private static boolean ask(Player player, Kind kind, int count) {
         CompletableFuture<Boolean> future = new CompletableFuture<>();
+        String what = count + " " + (count == 1 ? kind.singular : kind.plural);
+        PENDING_WHAT.put(player.getUniqueId(), what);
         PENDING.put(player.getUniqueId(), future);
 
-        String what = count + " " + (count == 1 ? kind.singular : kind.plural);
         player.sendMessage(Component.text("This schematic contains " + what + ". Paste them? ", NamedTextColor.YELLOW)
                 .append(Component.text("[Yes]", NamedTextColor.GREEN, TextDecoration.BOLD)
                         .clickEvent(ClickEvent.runCommand("/trackexchange answer yes")))
@@ -93,6 +102,7 @@ public final class EntityPrompt {
             return false;
         } finally {
             PENDING.remove(player.getUniqueId(), future);
+            PENDING_WHAT.remove(player.getUniqueId());
         }
     }
 
