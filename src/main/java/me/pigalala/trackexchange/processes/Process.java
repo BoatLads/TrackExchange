@@ -45,8 +45,14 @@ public abstract class Process {
 
     protected void notifyStageFinishExceptionallyText(String stage, Throwable cause) {
         cause.printStackTrace();
-        String info = cause.getMessage();
-        notifyPlayer(Component.text("Stage '" + stage + "' completed exceptionally.", NamedTextColor.RED).hoverEvent(Component.text(info == null ? "No info." : info, NamedTextColor.RED)));
+        Throwable root = cause;
+        while ((root instanceof java.util.concurrent.CompletionException || root instanceof java.util.concurrent.ExecutionException)
+                && root.getCause() != null) {
+            root = root.getCause();
+        }
+        String info = root.getMessage();
+        String reason = info == null ? "" : " Reason: " + info;
+        notifyPlayer(Component.text("Stage '" + stage + "' completed exceptionally." + reason, NamedTextColor.RED).hoverEvent(Component.text(info == null ? "No info." : info, NamedTextColor.RED)));
     }
 
     public abstract void execute();

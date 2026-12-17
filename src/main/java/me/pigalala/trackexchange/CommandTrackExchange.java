@@ -61,12 +61,12 @@ public class CommandTrackExchange extends BaseCommand {
             throw new ConditionFailedException("A track with this name already exists");
         }
 
-        if (!loadAs.matches("[A-Za-z0-9 ]+")) {
-            throw new ConditionFailedException("You cannot load a trackexchange track with that name");
+        if (!loadAs.matches("[A-Za-z0-9 \\-]+")) {
+            throw new ConditionFailedException("'" + loadAs + "' is not a valid track name: only letters, numbers, spaces and '-' are allowed");
         }
 
         if(ApiUtilities.checkTrackName(loadAs))
-            throw new ConditionFailedException("That name is not legal");
+            throw new ConditionFailedException("'" + loadAs + "' is not a legal track name (it is on the rejected-names list)");
 
         var processLoad = new ProcessLoad(player, fileName, loadAs);
         processLoad.execute();
