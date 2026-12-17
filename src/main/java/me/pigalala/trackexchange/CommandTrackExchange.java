@@ -39,7 +39,7 @@ public class CommandTrackExchange extends BaseCommand {
     }
 
     @Subcommand("paste")
-    @CommandCompletion("<filename> <loadas>")
+    @CommandCompletion("@trackexchangefiles <loadas>")
     @CommandPermission("trackexchange.import")
     public static void onPaste(Player player, String fileName, @Optional String loadAs) {
         fileName = fileName.replace(".trackexchange", "");
