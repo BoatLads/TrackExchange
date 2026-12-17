@@ -46,6 +46,18 @@ public final class TrackExchange extends JavaPlugin {
         PaperCommandManager paperCommandManager = new PaperCommandManager(this);
         paperCommandManager.getCommandCompletions().registerAsyncCompletion("track",
                 context -> TimingSystemAPI.getAvailableTracks(context.getPlayer()).stream().map(Track::getCommandName).toList());
+        // Names of the .trackexchange files in /tracks, for /tex paste. Butler mode keeps files remotely and has no listing.
+        paperCommandManager.getCommandCompletions().registerAsyncCompletion("trackexchangefiles", context -> {
+            try (Stream<Path> files = Files.list(getTracksPath())) {
+                return files.map(path -> path.getFileName().toString())
+                        .filter(name -> name.endsWith(".trackexchange"))
+                        .map(name -> name.substring(0, name.length() - ".trackexchange".length()))
+                        .sorted(String.CASE_INSENSITIVE_ORDER)
+                        .toList();
+            } catch (IOException e) {
+                return java.util.List.<String>of();
+            }
+        });
         paperCommandManager.getCommandContexts().registerContext(Track.class, getTrackContextResolver());
         paperCommandManager.registerCommand(new CommandTrackExchange());
 
