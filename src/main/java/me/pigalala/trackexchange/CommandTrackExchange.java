@@ -1,5 +1,6 @@
 package me.pigalala.trackexchange;
 
+import me.pigalala.trackexchange.processes.EntityPrompt;
 import co.aikar.commands.BaseCommand;
 import co.aikar.commands.ConditionFailedException;
 import co.aikar.commands.annotation.*;
@@ -73,6 +74,15 @@ public class CommandTrackExchange extends BaseCommand {
 
         // What the syntax
         processLoad.createInverse().ifPresent(TrackExchange.playerActions.computeIfAbsent(player.getUniqueId(), uuid -> new Stack<>())::push);
+    }
+
+    @Subcommand("answer")
+    @CommandPermission("trackexchange.import")
+    @CommandCompletion("yes|no")
+    public static void onAnswer(Player player, String answer) {
+        if (!EntityPrompt.answer(player, answer.equalsIgnoreCase("yes"))) {
+            throw new ConditionFailedException("There is no question waiting for an answer.");
+        }
     }
 
     @Subcommand("undo")
