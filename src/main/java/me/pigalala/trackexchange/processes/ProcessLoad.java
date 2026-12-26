@@ -105,6 +105,8 @@ public class ProcessLoad extends Process {
         try {
             TrackExchangeFile trackExchangeFile = TrackExchangeFile.read(fileName, fileReader, loadAs);
             chain.setTaskData("trackExchangeFile", trackExchangeFile);
+            // Asked here: the track and paste stages run side by side and a player has one question at a time.
+            trackExchangeFile.getTrack().resolveBoards(player, this::notifyNote);
             notifyStageFinishText(stage, System.currentTimeMillis() - startTime);
         } catch (Exception e) {
             notifyStageFinishExceptionallyText(stage, e);

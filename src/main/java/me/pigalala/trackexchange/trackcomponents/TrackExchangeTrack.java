@@ -43,6 +43,12 @@ public class TrackExchangeTrack implements TrackComponent {
     /** The track's own animations; a server's belong to no track and are never in a file. */
     private final List<TrackExchangeAnimation> animations;
 
+    /** The track's trackside leaderboard boards; lobby boards belong to a server and are never in a file. */
+    private final List<TrackExchangeBoard> boards;
+
+    /** Whether a board naming a league or season this server lacks is kept unscoped (the paster said so) rather than dropped. */
+    private boolean unmatchedBoardsUnscoped = false;
+
     private final SimpleLocation spawnLocation;
     private final SimpleLocation origin;
 
@@ -73,6 +79,27 @@ public class TrackExchangeTrack implements TrackComponent {
         String world = track.getSpawnLocation().getWorld().getName();
         animations = api.getTrackAnimations(track.getId()).animations().stream()
                 .map(a -> new TrackExchangeAnimation(a, world, skipped -> notes.accept("Animation part not exported. " + skipped)))
+                .toList();
+
+        java.util.Map<Integer, String> leagueNames = new java.util.HashMap<>();
+        java.util.function.IntFunction<String> leagueName = id -> leagueNames.computeIfAbsent(id, k -> {
+            try {
+                var league = api.getLeague(k);
+                return league == null ? null : league.name();
+            } catch (RuntimeException e) {
+                return null;
+            }
+        });
+        boards = api.getBoardLocations(null, track.getId(), net.boatlabs.core.api.timetrial.CoreBoardLocation.TRACKSIDE).stream()
+                .map(b -> {
+                    try {
+                        return new TrackExchangeBoard(b, leagueName);
+                    } catch (RuntimeException e) {
+                        notes.accept("Board " + b.index() + " not exported. " + e.getMessage());
+                        return null;
+                    }
+                })
+                .filter(java.util.Objects::nonNull)
                 .toList();
     }
 
@@ -118,8 +145,62 @@ public class TrackExchangeTrack implements TrackComponent {
                         .map(json -> new TrackExchangeAnimation(json.getAsJsonObject()))
                         .toList();
 
+        // Not in files from before boards were exported (the format version did not change for them).
+        if (!has(trackBody, "boards")) {
+            boards = List.of();
+        } else {
+            var in = trackBody.get("boards").getAsJsonArray();
+            var read = new java.util.ArrayList<TrackExchangeBoard>();
+            for (int i = 0; i < in.size(); i++) {
+                read.add(new TrackExchangeBoard(in.get(i).getAsJsonObject(), i));
+            }
+            boards = List.copyOf(read);
+        }
+
         spawnLocation = new SimpleLocation(trackBody.get("spawn").getAsJsonObject());
         origin = new SimpleLocation(trackBody.get("origin").getAsJsonObject());
+    }
+
+    /**
+     * Match the boards' leagues and seasons against this server's, and when some match nothing tell the paster and ask whether
+     * to keep those as unscoped boards (yes) or drop them (no, or no answer). Blocks while waiting, so it is called before the
+     * stages that run side by side, not from one of them. Boards are only dropped or unscoped after this has been asked.
+     */
+    public void resolveBoards(Player player, Consumer<String> notes) {
+        if (boards.stream().noneMatch(b -> b.getLeague() != null || b.getSeason() != null)) {
+            return;
+        }
+        BoatLabsCore api = BoatLabsCore.getApi();
+        if (api == null) {
+            return;
+        }
+        List<BoardScopes.League> leagues = leagues(api);
+        List<String> unmatched = boards.stream()
+                .filter(b -> BoardScopes.resolve(b.getLeague(), b.getSeason(), leagues) == null)
+                .map(b -> BoardScopes.why(b.getLeague(), b.getSeason(), leagues))
+                .toList();
+        if (unmatched.isEmpty()) {
+            return;
+        }
+        unmatched.forEach(notes);
+        unmatchedBoardsUnscoped = me.pigalala.trackexchange.processes.EntityPrompt.askYesNo(player,
+                net.kyori.adventure.text.Component.text(unmatched.size() + " board(s) in this file are for a league or season this "
+                        + "server does not have. Keep them as unscoped boards (everyone's times)? ",
+                        net.kyori.adventure.text.format.NamedTextColor.YELLOW),
+                "Keeping them as unscoped boards.", "Dropping them.", "No answer, dropping them.");
+    }
+
+    private static List<BoardScopes.League> leagues(BoatLabsCore api) {
+        var out = new java.util.ArrayList<BoardScopes.League>();
+        for (var summary : api.getLeagues().leagues()) {
+            var detail = api.getLeague(summary.id());
+            if (detail == null) {
+                continue;
+            }
+            out.add(new BoardScopes.League(summary.id(), summary.name(),
+                    detail.seasons().stream().map(s -> s.name()).collect(java.util.stream.Collectors.toSet())));
+        }
+        return out;
     }
 
     /**
@@ -175,6 +256,8 @@ public class TrackExchangeTrack implements TrackComponent {
             api.setTrackField(trackId, "openBoatUtils", boatUtilsSetting.asJson().toString());
         }
 
+        createBoards(api, trackId, world, offset, notes);
+
         int commandsLeftOut = 0;
         for (TrackExchangeAnimation animation : animations) {
             try {
@@ -190,6 +273,35 @@ public class TrackExchangeTrack implements TrackComponent {
         }
 
         return trackId;
+    }
+
+    /** A board that fails does not fail the track. Unmatched boards are dropped unless {@link #resolveBoards} was answered yes. */
+    private void createBoards(BoatLabsCore api, int trackId, World world, Vector offset, Consumer<String> notes) {
+        if (boards.isEmpty()) {
+            return;
+        }
+        List<BoardScopes.League> leagues = boards.stream().anyMatch(b -> b.getLeague() != null || b.getSeason() != null)
+                ? leagues(api) : List.of();
+        int dropped = 0;
+        for (TrackExchangeBoard board : boards) {
+            BoardScopes.Scope scope = BoardScopes.resolve(board.getLeague(), board.getSeason(), leagues);
+            if (scope == null) {
+                if (!unmatchedBoardsUnscoped) {
+                    dropped++;
+                    continue;
+                }
+                scope = BoardScopes.Scope.UNSCOPED;
+            }
+            try {
+                board.createOn(api, trackId, world, offset, scope);
+            } catch (RuntimeException e) {
+                TrackExchange.instance.getSLF4JLogger().warn("Could not create a board of {}", displayName, e);
+                notes.accept("A board could not be created: " + e.getMessage());
+            }
+        }
+        if (dropped > 0) {
+            notes.accept(dropped + " board(s) for a league or season this server does not have were left out.");
+        }
     }
 
     /** Present AND non-null — Gson hands back a JsonNull for an explicit {@code null} in the file. */
@@ -250,6 +362,10 @@ public class TrackExchangeTrack implements TrackComponent {
         var animationsArray = new JsonArray();
         animations.forEach(animation -> animationsArray.add(animation.asJson()));
         trackBody.add("animations", animationsArray);
+
+        var boardsArray = new JsonArray();
+        boards.forEach(board -> boardsArray.add(board.asJson()));
+        trackBody.add("boards", boardsArray);
 
         return trackBody;
     }
