@@ -68,9 +68,13 @@ public class ProcessSave extends Process {
         final long startTime = System.currentTimeMillis();
 
         notifyStageBeginText(stage);
-        TrackExchangeTrack trackExchangeTrack = new TrackExchangeTrack(track, new SimpleLocation(origin));
-        chain.setTaskData("track", trackExchangeTrack);
-        notifyStageFinishText(stage, System.currentTimeMillis() - startTime);
+        try {
+            TrackExchangeTrack trackExchangeTrack = new TrackExchangeTrack(track, new SimpleLocation(origin), this::notifyNote);
+            chain.setTaskData("track", trackExchangeTrack);
+            notifyStageFinishText(stage, System.currentTimeMillis() - startTime);
+        } catch (Exception e) {
+            notifyStageFinishExceptionallyText(stage, e);
+        }
 
         return null;
     }
@@ -107,6 +111,9 @@ public class ProcessSave extends Process {
 
         notifyStageBeginText(stage);
         TrackExchangeTrack trackExchangeTrack = chain.getTaskData("track");
+        if (trackExchangeTrack == null) {
+            return;     // the TRACK stage already said why
+        }
         TrackExchangeSchematic trackExchangeSchematic = chain.getTaskData("schematic");
         TrackExchangeFile trackExchangeFile = new TrackExchangeFile(trackExchangeTrack, new SimpleLocation(origin), trackExchangeSchematic);
         try {

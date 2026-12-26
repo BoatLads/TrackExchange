@@ -119,7 +119,7 @@ public class ProcessLoad extends Process {
         notifyStageBeginText(stage);
         TrackExchangeFile trackExchangeFile = chain.getTaskData("trackExchangeFile");
         try {
-            int trackId = trackExchangeFile.getTrack().createTrack(player);
+            int trackId = trackExchangeFile.getTrack().createTrack(player, this::notifyNote);
             chain.setTaskData("trackId", trackId);
             createdTrack = true; // only mark for undo once the create actually succeeded
             notifyStageFinishText(stage, System.currentTimeMillis() - startTime);

@@ -35,6 +35,11 @@ public abstract class Process {
         notifyPlayer(Component.text("Process '" + processName + "' completed exceptionally. Check any error messages in the server console for more info.", NamedTextColor.RED));
     }
 
+    /** Something worth knowing that does not stop the process. */
+    protected void notifyNote(String text) {
+        notifyPlayer(Component.text(text, NamedTextColor.YELLOW));
+    }
+
     protected void notifyStageBeginText(String stage) {
         notifyPlayer(Component.text("Beginning stage '" + stage +"'", TextColor.color(0xF38AFF)));
     }

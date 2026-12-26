@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import lombok.Getter;
 import lombok.Setter;
+import me.pigalala.trackexchange.TrackExchange;
 import me.makkuusen.timing.system.ApiUtilities;
 import me.makkuusen.timing.system.track.Track;
 import me.makkuusen.timing.system.track.TrackDifficulty;
@@ -17,6 +18,7 @@ import org.bukkit.util.Vector;
 import javax.annotation.Nullable;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Getter
 public class TrackExchangeTrack implements TrackComponent {
@@ -38,10 +40,14 @@ public class TrackExchangeTrack implements TrackComponent {
     @Nullable
     private final TrackExchangeBoatUtilsSetting boatUtilsSetting;
 
+    /** The track's own animations; a server's belong to no track and are never in a file. */
+    private final List<TrackExchangeAnimation> animations;
+
     private final SimpleLocation spawnLocation;
     private final SimpleLocation origin;
 
-    public TrackExchangeTrack(Track track, SimpleLocation origin) {
+    /** Reads the animations from the backend, so not on the main thread. {@code notes} gets what could not be exported. */
+    public TrackExchangeTrack(Track track, SimpleLocation origin, Consumer<String> notes) {
         displayName = track.getDisplayName();
         owner = track.getOwnerUuid();
         dateCreated = track.getDateCreated();
@@ -59,6 +65,15 @@ public class TrackExchangeTrack implements TrackComponent {
 
         spawnLocation = new SimpleLocation(track.getSpawnLocation());
         this.origin = origin;
+
+        BoatLabsCore api = BoatLabsCore.getApi();
+        if (api == null) {
+            throw new IllegalStateException("BoatLabsCore api unavailable — cannot read the track's animations");
+        }
+        String world = track.getSpawnLocation().getWorld().getName();
+        animations = api.getTrackAnimations(track.getId()).animations().stream()
+                .map(a -> new TrackExchangeAnimation(a, world, skipped -> notes.accept("Animation part not exported. " + skipped)))
+                .toList();
     }
 
     public TrackExchangeTrack(JsonObject trackBody) {
@@ -97,6 +112,12 @@ public class TrackExchangeTrack implements TrackComponent {
                 .map(json -> new TrackExchangeOption(json.getAsJsonObject()))
                 .toList();
 
+        // Not in files from before animations were exported.
+        animations = !has(trackBody, "animations") ? List.of()
+                : trackBody.get("animations").getAsJsonArray().asList().stream()
+                        .map(json -> new TrackExchangeAnimation(json.getAsJsonObject()))
+                        .toList();
+
         spawnLocation = new SimpleLocation(trackBody.get("spawn").getAsJsonObject());
         origin = new SimpleLocation(trackBody.get("origin").getAsJsonObject());
     }
@@ -106,8 +127,9 @@ public class TrackExchangeTrack implements TrackComponent {
      * RPCs TimingSystem uses — instead of the retired direct-SQL path (no {@code TrackDatabase}/{@code Db}).
      * {@code createTrack} blocks and returns the new id; the rest is assembled with fire-and-forget writes.
      * Runs off the main thread (the process chain is async). Returns the new track id (for undo/delete).
+     * {@code notes} gets what did not come along; an animation that fails does not fail the track.
      */
-    public int createTrack(Player playerPasting) {
+    public int createTrack(Player playerPasting, Consumer<String> notes) {
         BoatLabsCore api = BoatLabsCore.getApi();
         if (api == null) {
             throw new IllegalStateException("BoatLabsCore api unavailable — cannot create track");
@@ -151,6 +173,20 @@ public class TrackExchangeTrack implements TrackComponent {
 
         if (boatUtilsSetting != null) {
             api.setTrackField(trackId, "openBoatUtils", boatUtilsSetting.asJson().toString());
+        }
+
+        int commandsLeftOut = 0;
+        for (TrackExchangeAnimation animation : animations) {
+            try {
+                commandsLeftOut += animation.createOn(api, trackId, world, offset, playerPasting.getUniqueId().toString(),
+                        playerPasting.isOp());
+            } catch (RuntimeException e) {
+                TrackExchange.instance.getSLF4JLogger().warn("Could not create an animation of {}", displayName, e);
+                notes.accept("An animation could not be created in full: " + e.getMessage());
+            }
+        }
+        if (commandsLeftOut > 0) {
+            notes.accept(commandsLeftOut + " console command cue(s) in the animations were left out: only an op can add those.");
         }
 
         return trackId;
@@ -210,6 +246,10 @@ public class TrackExchangeTrack implements TrackComponent {
                 .map(TrackExchangeOption::asJson)
                 .forEach(optionsArray::add);
         trackBody.add("options", optionsArray);
+
+        var animationsArray = new JsonArray();
+        animations.forEach(animation -> animationsArray.add(animation.asJson()));
+        trackBody.add("animations", animationsArray);
 
         return trackBody;
     }
