@@ -32,7 +32,8 @@ import java.util.concurrent.TimeoutException;
 public final class EntityPrompt {
 
     private static final long TIMEOUT_SECONDS = 60;
-    private static final Map<UUID, String> PENDING_WHAT = new ConcurrentHashMap<>();
+    /** What to say back for a yes and for a no, per player with a question waiting. */
+    private static final Map<UUID, String[]> PENDING_REPLY = new ConcurrentHashMap<>();
     private static final Map<UUID, CompletableFuture<Boolean>> PENDING = new ConcurrentHashMap<>();
 
     private enum Kind {
@@ -55,10 +56,10 @@ public final class EntityPrompt {
         if (future == null || !future.complete(include)) {
             return false;
         }
-        String what = PENDING_WHAT.getOrDefault(player.getUniqueId(), "them");
+        String[] reply = PENDING_REPLY.getOrDefault(player.getUniqueId(), new String[]{"Including them.", "Leaving out them."});
         player.sendMessage(include
-                ? Component.text("Including " + what + ".", NamedTextColor.GREEN)
-                : Component.text("Leaving out " + what + ".", NamedTextColor.RED));
+                ? Component.text(reply[0], NamedTextColor.GREEN)
+                : Component.text(reply[1], NamedTextColor.RED));
         return true;
     }
 
@@ -82,12 +83,24 @@ public final class EntityPrompt {
     }
 
     private static boolean ask(Player player, Kind kind, int count) {
-        CompletableFuture<Boolean> future = new CompletableFuture<>();
         String what = count + " " + (count == 1 ? kind.singular : kind.plural);
-        PENDING_WHAT.put(player.getUniqueId(), what);
+        return askYesNo(player, Component.text("This schematic contains " + what + ". Paste them? ", NamedTextColor.YELLOW),
+                "Including " + what + ".", "Leaving out " + what + ".",
+                "No answer, leaving out the " + kind.plural + ".");
+    }
+
+    /**
+     * Ask the paster a yes/no question in chat and wait for {@code /trackexchange answer}. Blocks the calling (async) thread,
+     * and a player has only one question at a time, so ask from a stage that does not run beside another that asks.
+     *
+     * @return the answer; false when there is none within the timeout
+     */
+    public static boolean askYesNo(Player player, Component question, String yesReply, String noReply, String timeoutReply) {
+        CompletableFuture<Boolean> future = new CompletableFuture<>();
+        PENDING_REPLY.put(player.getUniqueId(), new String[]{yesReply, noReply});
         PENDING.put(player.getUniqueId(), future);
 
-        player.sendMessage(Component.text("This schematic contains " + what + ". Paste them? ", NamedTextColor.YELLOW)
+        player.sendMessage(question
                 .append(Component.text("[Yes]", NamedTextColor.GREEN, TextDecoration.BOLD)
                         .clickEvent(ClickEvent.runCommand("/trackexchange answer yes")))
                 .append(Component.text(" "))
@@ -96,13 +109,13 @@ public final class EntityPrompt {
         try {
             return future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            player.sendMessage(Component.text("No answer, leaving out the " + kind.plural + ".", NamedTextColor.GRAY));
+            player.sendMessage(Component.text(timeoutReply, NamedTextColor.GRAY));
             return false;
         } catch (Exception e) {
             return false;
         } finally {
             PENDING.remove(player.getUniqueId(), future);
-            PENDING_WHAT.remove(player.getUniqueId());
+            PENDING_REPLY.remove(player.getUniqueId());
         }
     }
 
